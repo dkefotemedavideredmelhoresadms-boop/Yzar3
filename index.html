@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>3D Adventure - Mobile</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Segoe UI', sans-serif; background: #000; touch-action: none; }
+        
+        /* Tela Inicial / Menu */
+        #menu {
+            position: absolute; width: 100%; height: 100%; 
+            background: linear-gradient(rgba(0,0,0,0.8), rgba(0,0,0,0.8)), url('https://images.unsplash.com/photo-1614850523296-d8c1af93d400?ixlib=rb-1.2.1&auto=format&fit=crop&w=1350&q=80');
+            background-size: cover; display: flex; flex-direction: column; 
+            justify-content: center; align-items: center; color: white; z-index: 100;
+        }
+        #menu h1 { font-size: 3.5rem; margin-bottom: 0px; letter-spacing: 10px; text-shadow: 0 0 20px #fff; }
+        .tutorial { background: rgba(255,255,255,0.05); padding: 20px; border-radius: 10px; margin: 20px; text-align: center; border: 1px solid rgba(255,255,255,0.2); }
+        .btn-start {
+            padding: 15px 80px; font-size: 24px; background: #fff; color: #000;
+            border: none; border-radius: 5px; font-weight: bold; cursor: pointer; transition: 0.3s;
+        }
+
+        /* HUD Jogo */
+        #hud { display: none; }
+        .ctrl-btn {
+            position: absolute; bottom: 40px; width: 85px; height: 85px;
+            background: rgba(255,255,255,0.1); border: 2px solid white;
+            border-radius: 50%; display: flex; justify-content: center; align-items: center;
+            color: white; font-weight: bold; pointer-events: auto; z-index: 50;
+        }
+        #btn-move { left: 30px; }
+        #btn-jump { right: 30px; }
+        #btn-action {
+            position: absolute; bottom: 150px; right: 30px;
+            width: 100px; height: 60px; background: #f1c40f; border-radius: 10px;
+            display: none; justify-content: center; align-items: center;
+            color: black; font-weight: bold; pointer-events: auto;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="menu">
+        <h1>PROJECT 3D</h1>
+        <div class="tutorial">
+            <p>🕹️ Arraste o <b>Lado Esquerdo</b> para andar</p>
+            <p>🔄 Arraste a <b>Tela</b> para olhar ao redor</p>
+            <p>🔦 Pegue a <b>Lanterna</b> na mesa para explorar</p>
+        </div>
+        <button class="btn-start" onclick="start()">JOGAR</button>
+    </div>
+
+    <div id="hud">
+        <div class="ctrl-btn" id="btn-move">ANDAR</div>
+        <div class="ctrl-btn" id="btn-jump">PULAR</div>
+        <div id="btn-action">AÇÃO</div>
+    </div>
+
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        let scene, camera, renderer, player;
+        let isMoving = false, velocityY = 0, canJump = true;
+        let doorR, doorR_Open = false;
+        let flashlight, flashlightPower = false, hasFlashlight = false;
+        let spotLight;
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x020202);
+            scene.fog = new THREE.Fog(0x020202, 1, 40);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.body.appendChild(renderer.domElement);
+
+            const ambient = new THREE.AmbientLight(0xffffff, 0.03); 
+            scene.add(ambient);
+
+            const wallMat = new THREE.MeshPhongMaterial({ color: 0x1a1a1a });
+            const floorMat = new THREE.MeshPhongMaterial({ color: 0x0a0a0a });
+
+            // --- SALA DE SPAWN ---
+            const ground = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), floorMat);
+            ground.rotation.x = -Math.PI/2;
+            scene.add(ground);
+
+            const wallFront = new THREE.Mesh(new THREE.BoxGeometry(12, 5, 0.2), wallMat);
+            wallFront.position.set(0, 2.5, 6);
+            scene.add(wallFront);
+            
+            const wallBack = new THREE.Mesh(new THREE.BoxGeometry(12, 5, 0.2), wallMat);
+            wallBack.position.set(0, 2.5, -6);
+            scene.add(wallBack);
+
+            // --- TELEVISÃO NA PAREDE DA MESA ---
+            const tvGroup = new THREE.Group();
+            const tvBody = new THREE.Mesh(new THREE.BoxGeometry(3, 1.8, 0.2), new THREE.MeshPhongMaterial({color: 0x111111}));
+            const tvScreen = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.6, 0.05), new THREE.MeshBasicMaterial({color: 0x1a1a1a})); // Tela desligada
+            tvScreen.position.z = 0.1;
+            tvGroup.add(tvBody, tvScreen);
+            tvGroup.position.set(0, 2.8, -5.85); // Fixada na parede de trás
+            scene.add(tvGroup);
+
+            // Brilho suave da TV (estática)
+            const tvLight = new THREE.PointLight(0x4444ff, 0.5, 3);
+            tvLight.position.set(0, 2.8, -5.5);
+            scene.add(tvLight);
+
+            // --- MESA E LANTERNA ---
+            const table = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.1, 1.5), new THREE.MeshPhongMaterial({color: 0x221108}));
+            table.position.set(0, 1, -5.2);
+            scene.add(table);
+
+            flashlight = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.3), new THREE.MeshPhongMaterial({color: 0x222}));
+            flashlight.rotation.x = Math.PI/2;
+            flashlight.position.set(0, 1.1, -5.0);
+            scene.add(flashlight);
+
+            spotLight = new THREE.SpotLight(0xffffff, 0, 18, Math.PI/7, 0.4);
+            scene.add(spotLight);
+
+            // PORTA DIREITA
+            doorR = new THREE.Mesh(new THREE.BoxGeometry(2.5, 4, 0.15), new THREE.MeshPhongMaterial({ color: 0x333 }));
+            doorR.position.set(4, 2, 6);
+            scene.add(doorR);
+
+            // --- SALÃO GRANDE E PALCO ---
+            const hallCenter = { x: -30, z: 16 };
+            const hallFloor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), floorMat);
+            hallFloor.rotation.x = -Math.PI/2;
+            hallFloor.position.set(hallCenter.x, 0, hallCenter.z);
+            scene.add(hallFloor);
+
+            const stage = new THREE.Mesh(new THREE.BoxGeometry(10, 1, 6), new THREE.MeshPhongMaterial({color: 0x220000}));
+            stage.position.set(hallCenter.x, 0.5, hallCenter.z);
+            scene.add(stage);
+
+            // --- CORREDORES (SIMPLIFICADOS) ---
+            const c1 = new THREE.Mesh(new THREE.PlaneGeometry(4, 10), floorMat);
+            c1.rotation.x = -Math.PI/2; c1.position.set(4, 0, 11); scene.add(c1);
+            const c2 = new THREE.Mesh(new THREE.PlaneGeometry(16, 4), floorMat);
+            c2.rotation.x = -Math.PI/2; c2.position.set(-4, 0, 16); scene.add(c2);
+
+            player = new THREE.Group();
+            player.position.set(0, 1.6, 0);
+            scene.add(player);
+            player.add(camera);
+
+            setupControls();
+            animate();
+        }
+
+        function setupControls() {
+            const btnAction = document.getElementById('btn-action');
+            document.getElementById('btn-move').ontouchstart = (e) => { e.preventDefault(); isMoving = true; };
+            document.getElementById('btn-move').ontouchend = () => isMoving = false;
+            document.getElementById('btn-jump').ontouchstart = (e) => {
+                e.preventDefault(); if(canJump) { velocityY = 0.12; canJump = false; }
+            };
+
+            btnAction.ontouchstart = () => {
+                const distFlash = player.position.distanceTo(flashlight.position);
+                const distR = player.position.distanceTo(doorR.position);
+
+                if (!hasFlashlight && distFlash < 2) {
+                    hasFlashlight = true; flashlight.visible = false;
+                } else if (hasFlashlight && distR > 3) {
+                    flashlightPower = !flashlightPower;
+                    spotLight.intensity = flashlightPower ? 6 : 0;
+                }
+                if (distR < 3) doorR_Open = true;
+            };
+
+            let lastX = 0, lastY = 0;
+            window.addEventListener('touchmove', (e) => {
+                if(e.target.id === "") {
+                    let t = e.touches[0];
+                    if(lastX !== 0) {
+                        player.rotation.y -= (t.pageX - lastX) * 0.005;
+                        camera.rotation.x -= (t.pageY - lastY) * 0.005;
+                        camera.rotation.x = Math.max(-1, Math.min(1, camera.rotation.x));
+                    }
+                    lastX = t.pageX; lastY = t.pageY;
+                }
+            });
+            window.addEventListener('touchend', () => { lastX = 0; lastY = 0; });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if (isMoving) {
+                const dir = new THREE.Vector3(0,0,-1).applyQuaternion(player.quaternion);
+                player.position.addScaledVector(dir, 0.12);
+            }
+            player.position.y += velocityY;
+            if (player.position.y > 1.6) velocityY -= 0.007; 
+            else { player.position.y = 1.6; velocityY = 0; canJump = true; }
+
+            if (doorR_Open && doorR.position.y < 6) doorR.position.y += 0.04;
+
+            if (hasFlashlight) {
+                spotLight.position.copy(player.position);
+                const targetPos = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion())).add(player.position);
+                spotLight.target.position.copy(targetPos);
+                spotLight.target.updateMatrixWorld();
+            }
+
+            const btn = document.getElementById('btn-action');
+            const distF = player.position.distanceTo(flashlight.position);
+            const distD = player.position.distanceTo(doorR.position);
+
+            if (!hasFlashlight && distF < 2) { btn.style.display = 'flex'; btn.innerText = "PEGAR"; }
+            else if (hasFlashlight) { btn.style.display = 'flex'; btn.innerText = flashlightPower ? "OFF" : "ON"; }
+            else if (distD < 3) { btn.style.display = 'flex'; btn.innerText = "ABRIR"; }
+            else { btn.style.display = 'none'; }
+
+            renderer.render(scene, camera);
+        }
+
+        window.start = () => {
+            document.getElementById('menu').style.display = 'none';
+            document.getElementById('hud').style.display = 'block';
+            init();
+        };
+    </script>
+</body>
+</html>
